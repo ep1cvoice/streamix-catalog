@@ -154,7 +154,28 @@ def similar_titles(tmdb_id: int, media_type: MediaType) -> list[dict[str, Any]]:
     return [to_title(item, media_type) for item in results[:MAX_RESULTS]]
 
 
-TOOLS = [search_titles, discover_titles, similar_titles]
+@tool
+def web_search(query: str) -> list[dict[str, Any]]:
+    """Search the web. Use it only for what TMDB cannot answer: recent news, awards, or finding
+    a title by its plot. Look up every title found here with search_titles before recommending it."""
+    try:
+        response = httpx.post(
+            "https://api.tavily.com/search",
+            headers={"Authorization": f"Bearer {os.environ['TAVILY_API_KEY']}"},
+            json={"query": query, "max_results": 5},
+            timeout=15,
+        )
+        response.raise_for_status()
+        results = response.json()["results"]
+    except httpx.HTTPError as error:
+        logger.error("Tavily search failed: %s", error)
+        raise ToolException("Web search is unavailable.") from error
+    return [
+        {"title": item["title"], "content": item["content"][:500]} for item in results
+    ]
+
+
+TOOLS = [search_titles, discover_titles, similar_titles, web_search]
 
 # The model gets the error text and can correct itself instead of the whole chat failing
 for item in TOOLS:
