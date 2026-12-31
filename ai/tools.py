@@ -1,5 +1,6 @@
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Literal
 
 import httpx
@@ -11,11 +12,16 @@ logger = logging.getLogger(__name__)
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 BASE_URL = "https://api.themoviedb.org/3"
+IMAGE_URL = "https://image.tmdb.org/t/p"
 MAX_RESULTS = 10
 # Without a vote threshold, titles rated 10.0 by three people win
 MIN_VOTES = 300
 
 MediaType = Literal["movie", "tv"]
+# What the model sees and full cards for the site
+ToolOutput = tuple[list[dict[str, Any]], list[dict[str, Any]]]
+
+tmdb = httpx.Client(timeout=10)
 
 # Same names as in src/api/tmdb.ts, so they match the genres saved in favorites
 GENRES: dict[str, dict[str, int]] = {
@@ -57,17 +63,14 @@ GENRES: dict[str, dict[str, int]] = {
 }
 
 
-def fetch_results(
-    path: str, params: dict[str, Any] | None = None
-) -> list[dict[str, Any]]:
+def fetch(path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
-        response = httpx.get(
+        response = tmdb.get(
             f"{BASE_URL}{path}",
             params={**(params or {}), "api_key": os.environ["TMDB_API_KEY"]},
-            timeout=10,
         )
         response.raise_for_status()
-        return response.json()["results"]
+        return response.json()
     except httpx.HTTPStatusError as error:
         status = error.response.status_code
         logger.error("TMDB %s failed with status %s", path, status)
@@ -81,29 +84,87 @@ def fetch_results(
     raise ToolException(message)
 
 
-def to_title(item: dict[str, Any], media_type: MediaType) -> dict[str, Any]:
+def fetch_runtime(item: dict[str, Any]) -> int | None:
+    if item["media_type"] != "movie":
+        return None
+    try:
+        return fetch(f"/movie/{item['id']}").get("runtime") or None
+    except ToolException:
+        # Already logged in fetch, the title is still usable without its runtime
+        return None
+
+
+def to_card(item: dict[str, Any], runtime: int | None) -> dict[str, Any]:
+    """Same fields as ContentItem in src/types/content.ts."""
+    media_type = item["media_type"]
     names = {genre_id: name for name, genre_id in GENRES[media_type].items()}
+    genres = [names[i] for i in item.get("genre_ids", []) if i in names]
     date = item.get("release_date") or item.get("first_air_date") or ""
-    return {
+    card = {
         "id": item["id"],
-        "media_type": media_type,
+        "type": "movie",
         "title": item.get("title") or item.get("name"),
-        "year": int(date[:4]) if date else None,
+        "year": int(date[:4]) if date else 0,
         "rating": round(item.get("vote_average", 0), 1),
-        "genres": [names[i] for i in item.get("genre_ids", []) if i in names],
-        "overview": item.get("overview", "")[:300],
+        "genre": genres,
+        "poster": "",
+        "description": item.get("overview", ""),
+        "language": item.get("original_language", ""),
+    }
+    if media_type == "tv":
+        card["type"] = "cartoon" if "Animation" in genres else "series"
+    if item.get("poster_path"):
+        card["poster"] = f"{IMAGE_URL}/w500{item['poster_path']}"
+    if item.get("backdrop_path"):
+        card["hero"] = f"{IMAGE_URL}/w1280{item['backdrop_path']}"
+    if runtime:
+        card["duration"] = runtime
+    return card
+
+
+def media_type_of(card: dict[str, Any]) -> MediaType:
+    return "movie" if card["type"] == "movie" else "tv"
+
+
+def fits_runtime(card: dict[str, Any], max_runtime: int | None) -> bool:
+    if max_runtime is None or card["type"] != "movie":
+        return True
+    return card.get("duration", max_runtime + 1) <= max_runtime
+
+
+def to_title(card: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": card["id"],
+        "media_type": media_type_of(card),
+        "title": card["title"],
+        "year": card["year"] or None,
+        "runtime": card.get("duration"),
+        "rating": card["rating"],
+        "genres": card["genre"],
+        "overview": card["description"][:300],
     }
 
 
-@tool
-def search_titles(query: str) -> list[dict[str, Any]]:
+def to_output(
+    items: list[dict[str, Any]], max_runtime: int | None = None
+) -> ToolOutput:
+    # Extra titles are only needed when some of them will be filtered out
+    if max_runtime is None:
+        items = items[:MAX_RESULTS]
+    with ThreadPoolExecutor(MAX_RESULTS) as pool:
+        cards = list(map(to_card, items, pool.map(fetch_runtime, items)))
+    cards = [card for card in cards if fits_runtime(card, max_runtime)][:MAX_RESULTS]
+    return [to_title(card) for card in cards], cards
+
+
+@tool(response_format="content_and_artifact")
+def search_titles(query: str) -> ToolOutput:
     """Find movies and TV series by title. Searches titles only, not plots or people."""
-    results = fetch_results("/search/multi", {"query": query})
-    titles = [item for item in results if item["media_type"] in ("movie", "tv")]
-    return [to_title(item, item["media_type"]) for item in titles[:MAX_RESULTS]]
+    results = fetch("/search/multi", {"query": query})["results"]
+    return to_output([item for item in results if item["media_type"] in GENRES])
 
 
-@tool
+@tool(response_format="content_and_artifact")
 def discover_titles(
     media_type: MediaType,
     genres: list[str] | None = None,
@@ -111,7 +172,7 @@ def discover_titles(
     year_to: int | None = None,
     max_runtime: int | None = None,
     min_rating: float | None = None,
-) -> list[dict[str, Any]]:
+) -> ToolOutput:
     """Find popular movies or TV series by filters.
 
     Args:
@@ -141,17 +202,25 @@ def discover_titles(
         "sort_by": "popularity.desc",
     }
     params = {key: value for key, value in filters.items() if value is not None}
-    results = fetch_results(f"/discover/{media_type}", params)
-    return [to_title(item, media_type) for item in results[:MAX_RESULTS]]
+    results = fetch(f"/discover/{media_type}", params)["results"]
+    # TMDB's own runtime filter lets longer movies through, so to_output checks it again
+    return to_output(
+        [{**item, "media_type": media_type} for item in results], max_runtime
+    )
 
 
-@tool
-def similar_titles(tmdb_id: int, media_type: MediaType) -> list[dict[str, Any]]:
-    """Find titles similar to a given one. Take tmdb_id and media_type from another tool's result
-    or from the user's favorites, never guess them."""
+@tool(response_format="content_and_artifact")
+def similar_titles(
+    tmdb_id: int, media_type: MediaType, max_runtime: int | None = None
+) -> ToolOutput:
+    """Find titles similar to a given one, for movies optionally up to max_runtime minutes.
+    Take tmdb_id and media_type from another tool's result or from the user's favorites,
+    never guess them."""
     # Not /similar: it matches on keywords only and returns mostly unrelated titles
-    results = fetch_results(f"/{media_type}/{tmdb_id}/recommendations")
-    return [to_title(item, media_type) for item in results[:MAX_RESULTS]]
+    results = fetch(f"/{media_type}/{tmdb_id}/recommendations")["results"]
+    return to_output(
+        [{**item, "media_type": media_type} for item in results], max_runtime
+    )
 
 
 @tool
