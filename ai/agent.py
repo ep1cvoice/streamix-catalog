@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
@@ -20,6 +21,7 @@ load_dotenv(encoding="utf-8-sig")
 
 MAX_FAVORITES = 30
 MAX_PICKS = 3
+MAX_STEPS = 20
 
 BASE_PROMPT = """You are the movie and TV assistant of Streamix, a movie catalog.
 
@@ -75,7 +77,12 @@ def chat_prompt(request: ModelRequest) -> str:
 
 
 agent = create_agent(
-    model=init_chat_model(os.getenv("MODEL") or "gpt-6-luna", model_provider="openai"),
+    model=init_chat_model(
+        os.getenv("MODEL") or "gpt-6-luna",
+        model_provider="openai",
+        timeout=30,
+        max_retries=1,
+    ),
     tools=TOOLS,
     middleware=[chat_prompt],
     context_schema=ChatContext,
@@ -83,14 +90,17 @@ agent = create_agent(
 )
 
 
-def build_reply(state: dict[str, Any]) -> dict[str, Any]:
-    """Turn the model's picks into cards, using only titles the TMDB tools returned."""
+class NoCardsError(Exception):
+
+
+def build_reply(
+    state: dict[str, Any], shown: Sequence[dict[str, Any]] = ()
+) -> dict[str, Any]:
     answer: Answer = state["structured_response"]
-    cards = {
-        (media_type_of(card), card["id"]): card
-        for message in state["messages"]
-        for card in getattr(message, "artifact", None) or []
-    }
+    cards = {(media_type_of(card), card["id"]): card for card in shown}
+    for message in state["messages"]:
+        for card in getattr(message, "artifact", None) or []:
+            cards[(media_type_of(card), card["id"])] = card
     items: dict[tuple[str, int], dict[str, Any]] = {}
     for pick in answer.picks:
         key = (pick.media_type, pick.id)
@@ -100,7 +110,23 @@ def build_reply(state: dict[str, Any]) -> dict[str, Any]:
             logger.warning("Dropped %s: over %s min", key, answer.max_runtime)
         else:
             items[key] = {**cards[key], "reason": pick.reason}
+    if answer.picks and not items:
+        raise NoCardsError
     return {"text": answer.text, "items": list(items.values())[:MAX_PICKS]}
+
+
+def recommend(
+    messages: list[Any], context: ChatContext, shown: Sequence[dict[str, Any]] = ()
+) -> dict[str, Any]:
+    config = {"recursion_limit": MAX_STEPS}
+    state = agent.invoke({"messages": messages}, context=context, config=config)
+    try:
+        return build_reply(state, shown)
+    except NoCardsError:
+        retry = "None of these picks can be shown. Pick other titles from the tool results that fit the request, or leave picks empty and say that nothing fits."
+        messages = [*state["messages"], {"role": "user", "content": retry}]
+    state = agent.invoke({"messages": messages}, context=context, config=config)
+    return build_reply(state, shown)
 
 
 TEST_FAVORITES = [

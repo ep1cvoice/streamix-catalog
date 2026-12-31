@@ -1,21 +1,114 @@
+import hmac
+import json
+import logging
 import os
-import sys
+from typing import Annotated, Any, Literal
 
-from dotenv import load_dotenv
-from langchain.chat_models import init_chat_model
+from fastapi import Depends, FastAPI, Header, HTTPException
+from langchain.agents.structured_output import StructuredOutputError
+from langgraph.errors import GraphRecursionError
+from openai import OpenAIError
+from pydantic import BaseModel, Field
 
-# utf-8-sig: PowerShell 5.1 may save .env with a BOM
-load_dotenv(encoding="utf-8-sig")
+from agent import ChatContext, NoCardsError, recommend
+from tools import to_title
+
+logger = logging.getLogger(__name__)
+
+MAX_MESSAGES = 10
+
+AI_SECRET = os.getenv("AI_SECRET")
+if not AI_SECRET:
+    raise RuntimeError("AI_SECRET is missing: add it to ai/.env")
 
 
-def main() -> None:
-    if not os.getenv("OPENAI_API_KEY"):
-        sys.exit("OPENAI_API_KEY is missing: copy .env.example to .env and fill it in")
+class Card(BaseModel):
+    """ContentItem from src/types/content.ts."""
 
-    model = init_chat_model(os.getenv("MODEL") or "gpt-6-luna", model_provider="openai")
-    response = model.invoke("Привет! Ответь одним предложением.")
-    print(response.text)
+    id: int
+    type: Literal["movie", "series", "cartoon"]
+    title: str = Field(max_length=300)
+    year: int
+    rating: float
+    genre: list[str] = []
+    poster: str = ""
+    description: str = ""
+    language: str = ""
+    hero: str | None = None
+    duration: int | None = None
 
 
-if __name__ == "__main__":
-    main()
+class Message(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+    items: list[Card] = []
+
+
+class ChatRequest(BaseModel):
+    messages: list[Message] = Field(min_length=1)
+    favorites: list[Card] = []
+    language: Literal["English", "Russian", "Polish"] = "English"
+
+
+class CardReply(Card):
+    reason: str
+
+
+class ChatReply(BaseModel):
+    text: str
+    items: list[CardReply]
+
+
+def check_secret(x_ai_secret: Annotated[str, Header()] = "") -> None:
+    if not hmac.compare_digest(x_ai_secret.encode(), AI_SECRET.encode()):
+        raise HTTPException(401, "Invalid secret")
+
+
+def to_history(message: Message) -> dict[str, Any]:
+    content = message.content
+    if message.role == "assistant":
+
+        picks = [to_title(card.model_dump(exclude_none=True)) for card in message.items]
+        content = json.dumps({"text": content, "picks": picks}, ensure_ascii=False)
+    return {"role": message.role, "content": content}
+
+
+app = FastAPI(title="Streamix AI")
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.post(
+    "/chat", dependencies=[Depends(check_secret)], response_model_exclude_none=True
+)
+def chat(request: ChatRequest) -> ChatReply:
+    history = request.messages[-MAX_MESSAGES:]
+    if history[-1].role != "user":
+        raise HTTPException(422, "The last message must be from the user")
+
+    context = ChatContext(
+        user_language=request.language,
+        favorites=[
+            to_title(card.model_dump(exclude_none=True)) for card in request.favorites
+        ],
+    )
+    shown = [
+        card.model_dump(exclude_none=True)
+        for message in history
+        for card in message.items
+    ]
+    try:
+        reply = recommend([to_history(message) for message in history], context, shown)
+    except (
+        OpenAIError,
+        StructuredOutputError,
+        GraphRecursionError,
+        NoCardsError,
+    ) as error:
+
+        logger.error("Chat failed: %s", type(error).__name__)
+        raise HTTPException(502, "The assistant is unavailable, try again") from None
+    return ChatReply(**reply)
