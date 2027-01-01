@@ -22,6 +22,7 @@ export default function MovieModal({ item, onClose }: MovieModalProps) {
 	const [trailerKey, setTrailerKey] = useState<string | null>(item.trailer ?? null);
 	const [trailerLoading, setTrailerLoading] = useState(!item.trailer);
 	const [details, setDetails] = useState<Details>({});
+	const [expanded, setExpanded] = useState(false);
 
 	const mediaType = item.type === 'movie' ? 'movie' : 'tv';
 
@@ -69,34 +70,36 @@ export default function MovieModal({ item, onClose }: MovieModalProps) {
 					×
 				</button>
 
-				<div className='flex flex-col sm:flex-row'>
-					<motion.img
-						layoutId={`poster-${item.id}`}
-						src={item.poster}
-						alt={item.title}
-						className='w-full sm:w-44 object-cover object-top shrink-0 max-h-64 sm:max-h-none'
-					/>
+				<div className='grid grid-cols-[7rem_minmax(0,1fr)] sm:grid-cols-[11rem_minmax(0,1fr)] sm:grid-rows-[auto_1fr] gap-x-4 sm:gap-x-5 p-5 sm:p-0'>
+					<div className='relative self-start sm:self-stretch sm:row-span-2'>
+						<motion.img
+							layoutId={`poster-${item.id}`}
+							src={item.poster}
+							alt={item.title}
+							className='w-full aspect-[2/3] sm:aspect-auto sm:h-full object-cover object-top rounded-md sm:rounded-none'
+						/>
+						<img src='/tmdb-logo.svg' alt='TMDB' className='absolute bottom-2 left-2 box-content w-14 sm:w-20 px-1.5 py-1 rounded bg-black/70' />
+					</div>
 
-					<div className='flex flex-col gap-3 p-5 min-w-0'>
-
-						<div>
-							<h2 className='text-xl font-bold leading-tight mb-1'>{item.title}</h2>
-							<div className='flex flex-wrap items-center gap-2 text-xs'>
-								<span className='bg-red-600 text-white px-2 py-0.5 rounded font-bold uppercase tracking-wide'>
-									{TYPE_LABEL[item.type] ?? 'Unknown'}
-								</span>
-								<span className='text-gray-400'>{item.year}</span>
-								<div className='flex items-center gap-1'>
-									<StarIcon />
-									<span className='text-yellow-400 font-semibold'>{item.rating}</span>
-								</div>
-								<span className='text-gray-500'>{item.genre.join(', ')}</span>
+					<div className='pr-8 sm:pt-5 sm:pr-12'>
+						<h2 className='text-xl font-bold leading-tight mb-2 sm:mb-1'>{item.title}</h2>
+						<div className='flex flex-wrap items-center gap-2 text-xs'>
+							<span className='bg-red-600 text-white px-2 py-0.5 rounded font-bold uppercase tracking-wide'>
+								{TYPE_LABEL[item.type] ?? 'Unknown'}
+							</span>
+							<span className='text-gray-400'>{item.year}</span>
+							<div className='flex items-center gap-1'>
+								<StarIcon />
+								<span className='text-yellow-400 font-semibold'>{item.rating}</span>
 							</div>
+							<span className='text-gray-500'>{item.genre.join(', ')}</span>
 						</div>
+					</div>
 
-						<p className='text-gray-300 text-sm leading-relaxed'>{item.description}</p>
+					<div className='col-span-2 sm:col-span-1 sm:col-start-2 flex flex-col gap-3 pt-4 sm:pt-3 sm:pr-5 sm:pb-5'>
+						<p className={`text-gray-300 text-sm leading-relaxed sm:line-clamp-none ${expanded ? '' : 'line-clamp-3'}`}>{item.description}</p>
 
-						<div className='grid grid-cols-2 gap-x-4 gap-y-2 text-sm border-t border-white/10 pt-3'>
+						<div className={`${expanded ? 'grid' : 'hidden'} sm:grid grid-cols-2 gap-x-4 gap-y-2 text-sm border-t border-white/10 pt-3`}>
 							{item.type === 'movie' ? (
 								<div>
 									<span className='text-gray-500 text-xs uppercase tracking-wide'>Director</span>
@@ -130,6 +133,13 @@ export default function MovieModal({ item, onClose }: MovieModalProps) {
 								<p className='text-white'>{country ?? '—'} · {item.language.toUpperCase()}</p>
 							</div>
 						</div>
+
+						<button
+							onClick={() => setExpanded(prev => !prev)}
+							aria-expanded={expanded}
+							className='sm:hidden self-start py-1 text-sm font-semibold text-gray-400 hover:text-white transition-colors cursor-pointer'>
+							{expanded ? 'Show less' : 'Show more'}
+						</button>
 					</div>
 				</div>
 
