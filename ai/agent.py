@@ -91,6 +91,7 @@ agent = create_agent(
 
 
 class NoCardsError(Exception):
+    pass
 
 
 def build_reply(

@@ -32,3 +32,6 @@ export const JWT_SECRET = requireEnv('JWT_SECRET')
 export const IS_PROD = process.env.NODE_ENV === 'production'
 // Reverse proxies in front of the app; rate limiting needs it to see real client IPs
 export const TRUST_PROXY = Number(process.env.TRUST_PROXY ?? 0)
+export const AI_URL = process.env.AI_URL || 'http://localhost:8000'
+// Optional: without it only the chat is off, the rest of the API still starts
+export const AI_SECRET = process.env.AI_SECRET
