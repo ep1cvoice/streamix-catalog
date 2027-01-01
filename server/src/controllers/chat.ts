@@ -51,6 +51,13 @@ async function askAgent(body: object, secret: string): Promise<z.infer<typeof re
 
 const chatRouter = Router()
 
+chatRouter.post('/wake', requireAuth, (_req, res) => {
+  fetch(`${AI_URL}/health`, { signal: AbortSignal.timeout(AI_TIMEOUT_MS) }).catch((error: unknown) =>
+    logger.error('AI service did not wake up:', error),
+  )
+  res.status(204).end()
+})
+
 chatRouter.post('/', requireAuth, async (req, res) => {
   const { messages, language } = chatSchema.parse(req.body)
   if (!AI_SECRET) {
