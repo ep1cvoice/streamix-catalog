@@ -1,6 +1,6 @@
 # Streamix
 
-A Netflix-style streaming catalog — portfolio project built with React + TS + Vite, with an Express + MongoDB API for accounts and personal lists.
+A Netflix-style streaming catalog — portfolio project built with React + TS + Vite, with an Express + MongoDB API for accounts and personal lists, and an AI movie assistant on FastAPI + LangChain.
 
 ![Preview](./public/streamix-preview.jpg)
 
@@ -18,6 +18,9 @@ A Netflix-style streaming catalog — portfolio project built with React + TS + 
 | Express (API) | 5 |
 | MongoDB / Mongoose | 9 |
 | Zod (API validation) | 4 |
+| Python (AI service) | 3.12+ |
+| FastAPI | 0.170 |
+| LangChain | 1.7 |
 
 ## Getting started
 
@@ -36,6 +39,14 @@ Run the API and the app in two terminals:
 ```bash
 npm run server   # API on http://localhost:3001
 npm run dev      # app on http://localhost:5173, proxies /api to the API
+```
+
+The movie assistant is optional and needs [uv](https://docs.astral.sh/uv/). Copy `ai/.env.example` to `ai/.env`, fill in the keys, and put the same `AI_SECRET` into `server/.env`. Then, in a third terminal:
+
+```bash
+cd ai
+uv sync
+uv run uvicorn main:app  
 ```
 
 ---
@@ -57,6 +68,13 @@ npm run dev      # app on http://localhost:5173, proxies /api to the API
 - **Protected pages** — `/favorites` and `/watch-later` redirect to sign-in and back
 - **localStorage import** — lists saved before accounts existed move into the account on first sign-in
 - **API hardening** — bcrypt hashes, rate-limited credential endpoints, helmet, Zod-validated input, unique indexes
+
+### AI movie assistant
+- **Chat window** on every page: ask in your own words, get a short answer and up to 3 movie cards with a reason for each
+- **Personal**: the agent sees the account's favorites and looks for similar titles
+- **Real titles only**: every card comes from a TMDB tool result, so a movie invented by the model never reaches the user. Movie length limits are checked in code too
+- **Replies in English, Russian or Polish**
+- **Limits**: signed-in users only, 20 messages a day per account, a failed request is not counted
 
 ### Components
 - **Navbar** — fixed top bar with logo, active-link red underline, responsive mobile drawer, account menu
@@ -91,6 +109,7 @@ src/
 │   ├── tmdb.ts                 # Fetch helpers, genre maps, normalizers, search, video, detail endpoints
 │   ├── client.ts               # Same-origin /api fetch wrapper + ApiError
 │   ├── auth.ts                 # register / login / logout / me
+│   ├── chat.ts                 # Movie assistant endpoints
 │   └── lists.ts                # Favorites & Watch Later endpoints, item identity (media type + id)
 ├── hooks/
 │   ├── useTMDB.ts              # Generic fetch hook → { items, loading, error }
@@ -108,6 +127,8 @@ src/
 │   ├── ListContent.tsx         # Loading / error / empty / grid for list pages
 │   ├── MovieCard.tsx           # Poster card with hover effects, favorites + watch later
 │   ├── MovieModal.tsx          # Detail modal with live trailer + metadata
+│   ├── ChatWidget.tsx          # Movie assistant window
+│   ├── ChatCard.tsx            # Compact movie card in the chat
 │   ├── HeroBanner.tsx          # Auto-rotating full-viewport hero
 │   ├── ScrollRow.tsx           # Horizontal genre slider with arrow buttons + See All link
 │   ├── PageWrapper.tsx         # Framer Motion page transition wrapper
@@ -138,13 +159,49 @@ server/                         # Express 5 + TypeScript API
 ├── src/
 │   ├── index.ts                # Connect to MongoDB, then listen
 │   ├── app.ts                  # Middleware + routes (importable for tests)
-│   ├── controllers/            # auth, lists, health routers
-│   ├── models/                 # User, ListItem (Mongoose)
+│   ├── controllers/            # auth, lists, chat, health routers
+│   ├── models/                 # User, ListItem, ChatUsage (Mongoose)
 │   ├── middleware/             # requireAuth, errorHandler, requestLogger
 │   └── utils/                  # config (env), session (JWT cookie), logger
 ├── requests/                   # VS Code REST Client files for manual testing
 └── .env.example
+
+ai/                             # FastAPI + LangChain service
+├── main.py                     # POST /chat, GET /health
+├── agent.py                    # Agent, prompt, structured reply
+├── tools.py                    # TMDB search, discover, similar titles + web search (Tavily)
+├── test_prompts.py             # 15 questions for a manual check
+└── .env.example
 ```
+
+---
+
+## How the assistant works
+
+```
+Chat window → Express /api/chat → FastAPI /chat → LangChain agent → TMDB, Tavily
+```
+
+1. Express checks the session and the daily limit, adds the user's favorites and calls the AI service with a shared secret.
+2. The agent (`gpt-6-luna`) picks tools: TMDB for titles, web search for awards and news.
+3. The reply has a fixed structure: text and title ids. The service builds cards from TMDB data and drops ids that no tool returned.
+
+To check the answers after changing the prompt or the model, run `uv run python test_prompts.py` in `ai/`. It calls the real model and prints the replies to read through.
+
+Known limit: TMDB often has no episode length for series, so the assistant can't compare series by length.
+
+### Tracing with LangSmith
+
+Tracing needs no code. Connect an existing agent with the ID `streamix-ai` in [LangSmith](https://smith.langchain.com) and add to `ai/.env`:
+
+```
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=<your LangSmith key>
+LANGSMITH_AGENT_ID=streamix-ai
+LANGSMITH_AGENT_ENVIRONMENT=local
+```
+
+EU accounts also need `LANGSMITH_ENDPOINT=https://eu.api.smith.langchain.com`. Traces contain the chat messages and favorites, but not the user's email or id.
 
 ---
 
@@ -152,6 +209,7 @@ server/                         # Express 5 + TypeScript API
 
 ```
 Browser → Vercel (static build + /api/* rewrite) → Render (Express API) → MongoDB Atlas
+                                                                          ↘ Render (AI service) → OpenAI, TMDB, Tavily
 ```
 
 The browser only ever sees the Vercel domain, so the session cookie is first-party and no CORS is needed. The API URL lives in `vercel.json`.
@@ -159,7 +217,9 @@ The browser only ever sees the Vercel domain, so the session cookie is first-par
 | Where | Setting |
 |-------|---------|
 | Vercel | Framework: Vite, root: repo root, env `VITE_TMDB_KEY` |
-| Render | Root directory `server`, build `npm ci --include=dev && npm run build`, start `npm start`, health check `/api/health` |
-| Render env | `MONGODB_URI`, `JWT_SECRET`, `NODE_ENV=production`, `TRUST_PROXY` |
+| Render, API | Root directory `server`, build `npm ci --include=dev && npm run build`, start `npm start`, health check `/api/health` |
+| Render, API env | `MONGODB_URI`, `JWT_SECRET`, `NODE_ENV=production`, `TRUST_PROXY`, `AI_URL` (public URL of the AI service), `AI_SECRET` |
+| Render, AI | Root directory `ai`, build `uv sync --locked --no-dev`, start `uv run --no-dev uvicorn main:app --host 0.0.0.0 --port $PORT`, health check `/health` |
+| Render, AI env | `OPENAI_API_KEY`, `TMDB_API_KEY`, `TAVILY_API_KEY`, `AI_SECRET` (same as in the API), optional `MODEL` and `LANGSMITH_*` |
 
-`--include=dev` matters: with `NODE_ENV=production` npm skips devDependencies, and the TypeScript build needs them. The free Render instance sleeps after ~15 minutes idle, so the first API request after a break takes up to a minute.
+`--include=dev` matters: with `NODE_ENV=production` npm skips devDependencies, and the TypeScript build needs them. The free Render instances sleep after ~15 minutes idle, so the first API request after a break takes up to a minute. The AI service sleeps too, so opening the chat wakes it up in advance.
