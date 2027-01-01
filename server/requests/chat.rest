@@ -1,0 +1,17 @@
+# VS Code REST Client: log in via auth.rest first, the session cookie is reused here
+# The AI service must be running (ai/, port 8000)
+
+### Ask for recommendations
+POST http://localhost:3001/api/chat
+Content-Type: application/json
+
+{
+  "messages": [{ "role": "user", "content": "Something dark, like my favorites, under 2 hours" }],
+  "language": "English"
+}
+
+### Validation error: empty message
+POST http://localhost:3001/api/chat
+Content-Type: application/json
+
+{ "messages": [{ "role": "user", "content": " " }] }

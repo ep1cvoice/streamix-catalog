@@ -13,7 +13,7 @@ import { requireAuth, authedUserId } from '../middleware/requireAuth.js'
 const imageUrl = z.string().max(500).refine(s => s === '' || s.startsWith('https://'), 'must be an https URL')
 
 // Mirrors the frontend ContentItem; unknown keys (cast, trailer, ...) are stripped
-const itemSchema = z.object({
+export const itemSchema = z.object({
   id: z.number().int().positive(),
   type: z.enum(CONTENT_TYPES),
   title: z.string().trim().min(1).max(300),

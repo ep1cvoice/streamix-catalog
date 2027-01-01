@@ -5,6 +5,8 @@ import { AuthProvider } from './context/AuthContext';
 import { FavoritesProvider } from './context/FavoritesContext';
 import { WatchLaterProvider } from './context/WatchLaterContext';
 import Navbar from './components/Navbar';
+import Footer from './components/Footer';
+import ChatWidget from './components/ChatWidget';
 import RequireAuth from './components/RequireAuth';
 import SkeletonCard from './components/SkeletonCard';
 import { useLegacyListsImport } from './hooks/useLegacyListsImport';
@@ -69,6 +71,8 @@ function AppContent() {
                 </Routes>
               </AnimatePresence>
             </Suspense>
+            <Footer />
+            <ChatWidget />
           </div>
         </WatchLaterProvider>
       </FavoritesProvider>

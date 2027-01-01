@@ -2,6 +2,7 @@ import express from 'express'
 import helmet from 'helmet'
 import cookieParser from 'cookie-parser'
 import authRouter from './controllers/auth.js'
+import chatRouter from './controllers/chat.js'
 import healthRouter from './controllers/health.js'
 import listsRouter from './controllers/lists.js'
 import { unknownEndpoint, errorHandler } from './middleware/errorHandler.js'
@@ -20,6 +21,7 @@ app.use(cookieParser())
 app.use('/api/health', healthRouter)
 app.use('/api/auth', authRouter)
 app.use('/api/lists', listsRouter)
+app.use('/api/chat', chatRouter)
 
 app.use(unknownEndpoint)
 app.use(errorHandler)
