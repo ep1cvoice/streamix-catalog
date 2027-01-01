@@ -20,7 +20,7 @@ function Chat({ isGuest }: { isGuest: boolean }) {
   const [isOpen, setIsOpen] = useState(false)
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [input, setInput] = useState('')
-  const [language, setLanguage] = useState<Language>('English')
+  const [language, setLanguage] = useState<Language>('Auto')
   const listRef = useRef<HTMLDivElement>(null)
   const { pathname, search } = useLocation()
 
@@ -84,7 +84,7 @@ function Chat({ isGuest }: { isGuest: boolean }) {
               {!isGuest && (
                 <select
                   value={language}
-                  onChange={e => setLanguage(LANGUAGES.find(l => l === e.target.value) ?? 'English')}
+                  onChange={e => setLanguage(LANGUAGES.find(l => l === e.target.value) ?? 'Auto')}
                   className='bg-[#1c1c1c] text-xs text-gray-300 rounded px-2 py-1 cursor-pointer'
                   aria-label='Reply language'
                 >

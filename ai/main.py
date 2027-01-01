@@ -47,7 +47,7 @@ class Message(BaseModel):
 class ChatRequest(BaseModel):
     messages: list[Message] = Field(min_length=1)
     favorites: list[Card] = []
-    language: Literal["English", "Russian", "Polish"] = "English"
+    language: Literal["Auto", "English", "Russian", "Polish"] = "Auto"
 
 
 class CardReply(Card):

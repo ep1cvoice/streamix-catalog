@@ -25,7 +25,7 @@ const chatSchema = z.object({
     .min(1)
     .max(10)
     .refine(messages => messages.at(-1)?.role === 'user', 'the last message must be from the user'),
-  language: z.enum(['English', 'Russian', 'Polish']).default('English'),
+  language: z.enum(['Auto', 'English', 'Russian', 'Polish']).default('Auto'),
 })
 
 const replySchema = z.object({

@@ -73,7 +73,7 @@ uv run uvicorn main:app
 - **Chat window** on every page: ask in your own words, get a short answer and up to 3 movie cards with a reason for each
 - **Personal**: the agent sees the account's favorites and looks for similar titles
 - **Real titles only**: every card comes from a TMDB tool result, so a movie invented by the model never reaches the user. Movie length limits are checked in code too
-- **Replies in English, Russian or Polish**
+- **Replies in the language you write in**, or always in English, Russian or Polish if you pick one
 - **Limits**: signed-in users only, 20 messages a day per account, a failed request is not counted
 
 ### Components

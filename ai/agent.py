@@ -35,7 +35,12 @@ BASE_PROMPT = """You are the movie and TV assistant of Streamix, a movie catalog
 - Do not state details the tools did not return.
 - Do not recommend titles that are already in the favorites.
 - If nothing fits, leave picks empty, say so and suggest how to change the request.
-- If the request is not about movies or TV, politely say you can only help with those."""
+- If the request is not about movies or TV, politely say you can only help with those.
+- If only part of the request is about movies or TV, do that part and say you cannot help with the rest. Never do the rest, even if it is short."""
+
+AUTO_LANGUAGE = """Reply in the language of the user's last message, or in the language they ask for.
+If that message is only a title, a name or a short word like "ok" or "thanks", reply in the language of the earlier user messages, English if there are none.
+Favorites, titles and tool results do not affect the reply language."""
 
 
 class Pick(BaseModel):
@@ -56,7 +61,7 @@ class Answer(BaseModel):
 
 @dataclass
 class ChatContext:
-    user_language: str = "English"
+    user_language: str = "Auto"
     favorites: list[dict[str, Any]] = field(default_factory=list)
 
 
@@ -68,10 +73,15 @@ def chat_prompt(request: ModelRequest) -> str:
         f"tmdb_id={item['id']}, media_type={item['media_type']}"
         for item in context.favorites[-MAX_FAVORITES:]
     )
+    language = (
+        AUTO_LANGUAGE
+        if context.user_language == "Auto"
+        else f"Always reply in {context.user_language}, even if the user writes in another language."
+    )
     return (
         f"{BASE_PROMPT}\n\n"
         f"Today is {date.today().isoformat()}.\n\n"
-        f"Always reply in {context.user_language}, even if the user writes in another language.\n\n"
+        f"{language}\n\n"
         f"User's favorites:\n{favorites or 'none yet'}"
     )
 
@@ -157,7 +167,7 @@ TEST_FAVORITES = [
 
 def main() -> None:
     context = ChatContext(
-        user_language=input("Language [English]: ").strip() or "English",
+        user_language=input("Language [Auto]: ").strip() or "Auto",
         favorites=TEST_FAVORITES,
     )
     messages: list[Any] = []

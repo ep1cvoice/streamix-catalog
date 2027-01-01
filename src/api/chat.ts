@@ -1,7 +1,7 @@
 import type { ContentItem } from '../types/content'
 import { apiRequest } from './client'
 
-export const LANGUAGES = ['English', 'Russian', 'Polish'] as const
+export const LANGUAGES = ['Auto', 'English', 'Russian', 'Polish'] as const
 export type Language = (typeof LANGUAGES)[number]
 export type ChatPick = ContentItem & { reason: string }
 
